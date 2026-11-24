@@ -9,9 +9,10 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
-app = FastAPI(title='鲸鱼娘')
+app = FastAPI(title='deepu whale')
 agent = Agent()
-# 所有人共用一个 Agent，串行化避免并发请求把对话历史写乱
+
+# 所有人共用一个Agent，串行化避免并发请求把对话历史写乱
 agent_lock = threading.Lock()
 
 

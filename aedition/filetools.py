@@ -2,8 +2,7 @@
 
 安全约束（重要）：
 - 所有路径都限制在工作目录内（默认是项目根目录，可用环境变量 AGENT_WORKSPACE 覆盖）；
-  绝对路径也必须在工作目录之内，`../` 越界会被拒绝。
-- .env / .git / .venv / whale.db 及其子路径一律不读、不写、不删。
+  绝对路径也必须在工作目录之内，`../` 越界会被拒绝。。
 - delete_file 只删普通文件，不删目录，不会递归。
 - 读、写都有大小上限，二进制文件不读。
 """
@@ -25,7 +24,7 @@ MAX_WRITE_BYTES = 1024 * 1024
 MAX_LIST_ENTRIES = 200
 MAX_SEARCH_RESULTS = 100
 
-PROTECTED = {'.env', '.git', '.venv', 'whale.db', '__pycache__'}
+# PROTECTED = {'.env', '.git', '.venv', 'whale.db', '__pycache__'}
 
 
 class ToolError(Exception):
@@ -48,24 +47,27 @@ def _guard(func):
 
 
 def _resolve(path):
-    """把用户给的路径变成绝对路径，并检查它没跑出工作目录。"""
+    """把用户给的路径变成绝对路径。"""
     raw = str(path or '.').strip() or '.'
     target = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(ROOT, raw))
 
     root_norm = os.path.normcase(ROOT)
     target_norm = os.path.normcase(target)
-    if target_norm != root_norm and not target_norm.startswith(root_norm + os.sep):
-        raise ToolError(f'路径越界：{path} 不在工作目录 {ROOT} 内')
+    # if target_norm != root_norm and not target_norm.startswith(root_norm + os.sep):
+    #     raise ToolError(f'路径越界：{path} 不在工作目录 {ROOT} 内')
 
-    rel = os.path.relpath(target, ROOT)
-    for part in rel.split(os.sep):
-        if part.lower() in PROTECTED:
-            raise ToolError(f'{part} 是受保护的文件/目录，不允许操作')
+    # rel = os.path.relpath(target, ROOT)
+    # for part in rel.split(os.sep):
+    #     if part.lower() in PROTECTED:
+    #         raise ToolError(f'{part} 是受保护的文件/目录，不允许操作')
     return target
 
 
 def _rel(path):
-    return os.path.relpath(path, ROOT).replace(os.sep, '/')
+    try:
+        return os.path.relpath(path, ROOT).replace(os.sep, '/')
+    except ValueError:                    # Windows 跨盘符
+        return path.replace(os.sep, '/')
 
 
 @_guard
@@ -125,8 +127,8 @@ def read_file(path, start=1, end=None):
     target = _resolve(path)
     if not os.path.exists(target):
         raise ToolError(f'文件不存在：{_rel(target)}')
-    if not os.path.isfile(target):
-        raise ToolError(f'不是普通文件：{_rel(target)}')
+    # if not os.path.isfile(target):
+    #     raise ToolError(f'不是普通文件：{_rel(target)}')
 
     size = os.path.getsize(target)
     if size > MAX_READ_BYTES:
@@ -247,7 +249,10 @@ FILE_TOOLS_SCHEMA = [
                 'type': 'object',
                 'properties': {
                     'pattern': {'type': 'string', 'description': '要匹配的文件名，如 *.py'},
-                    'path': {'type': 'string', 'description': '从哪个目录开始搜，默认 .'},
+                    'path': {'type':
+                        'string',
+                             'description': 
+                        '只接受文件路径；可以是绝对路径（如 D:\\vscode\\notes.txt），相对路径按项目根目录解析'},
                 },
                 'required': ['pattern'],
             },

@@ -23,7 +23,7 @@ body {
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   font-size: 15px;
   background:
-    radial-gradient(1100px 520px at 100% -8%, #dcf3ee 0%, rgba(220, 243, 238, 0) 62%),
+    radial-gradient(1100px 520px at 100% -8%, #dce5f3 0%, rgba(220, 243, 238, 0) 62%),
     radial-gradient(900px 460px at -12% 108%, #e4eef8 0%, rgba(228, 238, 248, 0) 58%),
     var(--bg);
   -webkit-font-smoothing: antialiased;

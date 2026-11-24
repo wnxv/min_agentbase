@@ -10,15 +10,14 @@
 min_agentbase/
 ├── .env                        # 密钥与模型配置（不进版本库）
 ├── .env.example                # 配置项清单（只有键名，不含真实值）
-├── requirements.txt            # 依赖清单
+├── requirements.txt            # 库依赖清单
 ├── Function.md                 # 本文
 └── aedition/
     ├── agent.py                # 【核心】对话逻辑，可被任意程序调用
     ├── filetools.py            # 【工具】读写删查文件，带沙箱限制
-    ├── server.py               # 【Web】FastAPI 服务，把 agent 暴露成 HTTP 接口
+    ├── server.py               # 【Web】FastAPI 服务，把 agent 暴露成 HTTP 接口，ai写的
     ├── nostreamdb.py           # 【入口】命令行版，18 行的壳子
     ├── nostreamdb_original.py  # 【存档】改造前的原版，完全独立可运行
-    ├── whale.db                # 【数据】对话历史，SQLite（首次运行自动生成，不入版本库）
     └── static/
         ├── index.html          # 页面结构
         ├── style.css           # 样式
@@ -28,8 +27,9 @@ min_agentbase/
 ---
 
 ## 1. 起点：原来的 `nostreamdb.py`
+（这是自己写的唉，好不容易琢磨透的）
 
-原文件一共 63 行，用行号切一刀就能看出它其实住着两样东西：
+原始文件一共63行：
 
 | 原文件行 | 干的事 | 性质 |
 |---|---|---|
@@ -69,49 +69,29 @@ min_agentbase/
 
 | 改动 | 为什么 |
 |---|---|
-| `messages` 全局变量 → `self.messages` | 全局变量意味着「整个进程只有一个对话」，终端里没问题，网页开两个标签页就会串台 |
-| `print(f'whale：{...}')` → `return resp.content` | Web 拿不到 stdout，只能拿返回值 |
+| `messages` 全局变量 → `self.messages` | 全局变量改成实例属性，终端与网页不会串台，但两个网页会串台 |
+| `print(f'deepu：{...}')` → `return resp.content` | Web 拿不到 stdout，只能拿返回值 |
 | `print(f'current:...')` → `logger.info` | 同上，改成日志，服务端可见 |
-| 抛异常前 `del self.messages[snapshot:]` 回滚 | 原代码先 `append` user 消息再请求，请求一失败，那条坏消息就永远留在历史里，之后每轮都报错 |
-| `TOOLS[name]` → `TOOLS.get(name)`、10 轮用尽给兜底话术 | 模型瞎编函数名会 `KeyError` 直接把服务打成 500；原代码轮数用尽是**静默退出**，网页上表现为「她没有反应」 |
+| (这一条ai加的)抛异常前 `del self.messages[snapshot:]` 回滚 | 原代码先 `append` user 消息再请求，请求一失败，那条坏消息就永远留在历史里，之后每轮都报错 |
 
-`gettime` 和 `system_prompt` 这两样一个字都没动；`TOOLS_SCHEMA` / `TOOLS` 也只是在末尾追加了文件工具，原来那条 `gettime` 依旧排第一。
 
-#### 对话历史持久化（SQLite，仅用标准库）
+`TOOLS_SCHEMA` / `TOOLS` 在末尾追加了文件工具，原来那条 `gettime` 依旧排第一。
 
-`Agent` 会把每一轮成功结束的消息写进同目录下的 `whale.db`，进程重启后自动读回来，所以上下文不会丢。
+#### 对话历史只在内存里
 
-只有一张表：
-
-```sql
-CREATE TABLE messages (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    role       TEXT NOT NULL,
-    data       TEXT NOT NULL,   -- 整条消息的 JSON，含 tool_calls / tool_call_id
-    created_at TEXT NOT NULL
-);
-```
-
-几个设计点：
-
-- **只存真正的对话**：`system` 提示词不入库，启动时用代码里的 `SYSTEM_PROMPT` 拼在最前面。这样改人设立刻生效，不用清库。
-- **一轮写一次**：`chat()` 走到最后才把这一轮新增的消息一起写进去；中途报错会回滚内存、也不落库，所以库里不会出现「有 tool_calls 却没有对应 tool 结果」的残缺对话。
-- **连接用完就关**：每次读写都开一个新连接（`with` + `finally: close()`），规避 sqlite 连接不能跨线程共用的问题。
-- **不想要就关掉**：`Agent(db_path=None)` 就是原来的纯内存模式。
+`Agent` 只把消息放在实例属性 `self.messages` 上，**不落盘**：进程重启、点「清空对话」、刷新页面后新建实例，历史都会从头开始。`system` 提示词每次都从代码里的 `prompt` 重新拼在最前面，所以改人设立刻生效。
 
 **接口速查**
 
 ```python
 from agent import Agent
 
-bot = Agent()                     # 默认把历史存到同目录 whale.db
-bot = Agent(db_path=None)         # 纯内存，不落盘
-bot = Agent(db_path='other.db')   # 换一个库文件
-reply = bot.chat('你好')           # 返回字符串；工具调用循环在其中完成
-bot.reset()                       # 清空历史（同时清空数据库）
+deepu = Agent()                     # 每个实例一份独立历史，存在内存里
+Res = bot.chat('你好')           # 返回字符串；工具调用循环在其中完成
+deepu.reset()                       # 清空历史，回到只剩 system 提示词
 ```
 
-### 2.2 `server.py` ← 原文件没有的，全新文件
+### 2.2 `server.py` ← 原文件没有的，全新文件，ai加的web框架，不是很懂...
 
 它只做一件事：**把原来的 `run()` 从「终端里的函数」改造成「浏览器能敲的门」**。
 
@@ -144,27 +124,27 @@ if __name__ == '__main__':
 
 # 现在
 if __name__ == '__main__':
-    bot = Agent()                    # 新增：创建对话对象
+    deepu = Agent()                    # 新增：创建对话对象
     while True:
         text = input('me：').strip()
         if text in ('exit', 'quit'):
             print('那再见~~~')
             break
         if not text:
-            continue                 # 新增：空回车不再白耗一次 API
+            continue                 
         try:
-            reply = bot.chat(text)   # 改为拿返回值
+            Res = deepu.chat(text)   # 改为拿返回值
         except Exception as exc:
             print(f'出错了：{exc}')  # 新增：断网不再让整个程序崩掉
             continue
-        print(f'whale：{reply}')     # 在这里打印，观感与以前一致
+        print(f'deepu：{Res}')     # 在这里打印，观感与以前一致
 ```
 
-### 2.4 `filetools.py` —— 文件操作工具
+### 2.4 `filetools.py` —— 文件操作工具，嘿嘿，能看懂，也会用，但我可能写不出来
 
-给模型装了 6 个能真正动磁盘的工具：
+在函数区写了6个能真正动磁盘的函数：
 
-| 工具 | 作用 | 类别 |
+| 函数 | 作用 | 类别 |
 |---|---|---|
 | `list_files(path=".", pattern="*")` | 列出目录内容（目录 / 文件 / 大小） | 查 |
 | `search_files(pattern, path=".")` | 按文件名递归搜索，支持 `*` `?` | 查 |
@@ -173,10 +153,8 @@ if __name__ == '__main__':
 | `replace_in_file(path, old, new)` | 精确替换；原文不唯一时要求 `replace_all=true` | 改 |
 | `delete_file(path)` | 删除单个文件 | 删 |
 
-**沙箱规则（防手滑）**
+**安全规则（防手滑）（现在被我注释掉了，也就是说现在的函数有点危险）**
 
-- 所有路径都必须落在工作目录内，默认是项目根目录；`../../Windows/win.ini` 和 `D:\Windows\win.ini` 都会被拒绝；
-- `.env`、`.git`、`.venv`、`whale.db`、`__pycache__` 一律不读、不写、不删；
 - `delete_file` 只删普通文件，**不删目录、不递归**；
 - 读上限 200 KB、写上上限 1 MB、目录最多列 200 项、搜索最多 100 条；含 `\x00` 的二进制文件不读；
 - 每次写入 / 替换 / 删除都会用 `logger.warning` 记一笔，日志里能查到。
@@ -202,7 +180,7 @@ TOOLS = {'gettime': gettime, **FILE_TOOLS}
                                       ↑                    ↓
                                 工具结果回填  ←──── 有 tool_calls 吗？
                                       ↓ 没有
-                                print('whale：...')
+                                print('deepu：...')
 
 现在网页：
   浏览器输入 → fetch POST /api/chat → server.chat()
@@ -218,7 +196,7 @@ TOOLS = {'gettime': gettime, **FILE_TOOLS}
 
 ---
 
-## 4. 前端三件套
+## 4. 前端三件套(前端三件套是ai写的，我不会js，HTML和CSS会一点，但不多)
 
 | 文件 | 职责 |
 |---|---|
@@ -276,21 +254,11 @@ copy .env.example .env          # 然后打开 .env，把密钥换成自己的
 | `AGENT_MODEL` | 必填 | 模型名，如 `deepseek-flash` |
 | `AGENT_WORKSPACE` | 可选 | 文件工具的活动范围，默认项目根目录，必须写绝对路径 |
 
-**关于 `whale.db`**
+**关于对话历史**
 
-- 第一次运行会自动在 `aedition/` 下生成，之后的每一轮对话都会写进去；
-- 网页版和命令行版**共用同一个库**，所以在网页聊完，终端里接着聊也是连贯的；
-- 想彻底清空历史：点页面上的「清空对话」，或者直接删掉 `whale.db`；
-- 已经加进 `.gitignore`，不会被提交。
+- 只存在内存里，进程一退出就没了；
+- 网页版和命令行版各有一份独立历史，互不相通；
+- 点页面上的「清空对话」或调用 `bot.reset()` 都会把历史清回只剩 system 提示词。
 
 ---
 
-## 6. 已知限制与后续可做
-
-| 限制 | 说明 | 升级方向 |
-|---|---|---|
-| 所有人共用一个对话 | 按当前设计，全局只有一个 `Agent` 实例 | 改成 `dict[session_id, Agent]`，前端带上会话 id |
-| 非流式输出 | 整段返回，配「思考中」动画 | 后端 `StreamingResponse` + generator，前端读 `response.body` 逐块渲染 |
-| 历史会一直变长 | 只增不减，聊久了会顶到模型上下文上限 | 按条数/轮数裁剪，或对旧消息做摘要压缩 |
-| 单 worker | 单个 `Agent` 实例 + 单个库文件，多 worker 会互相打架 | 改成按会话分库并加锁，再考虑开多 worker |
-| 文件工具会真的改磁盘 | 模型有可能误改、误删文件（已在沙箱内并保护关键文件） | 需要更严时用 `AGENT_WORKSPACE` 收窄范围，或给写/删加人工确认 |
