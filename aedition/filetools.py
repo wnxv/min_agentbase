@@ -24,7 +24,9 @@ MAX_WRITE_BYTES = 1024 * 1024
 MAX_LIST_ENTRIES = 200
 MAX_SEARCH_RESULTS = 100
 
-# PROTECTED = {'.env', '.git', '.venv', 'whale.db', '__pycache__'}
+# 只用于搜索时剪枝，避免 os.walk 扫进 .venv 这类超大目录；
+# 不影响直接读/写这些路径（路径本身不再做拦截）
+SKIP_DIRS = {'.git', '.venv', '__pycache__', 'node_modules'}
 
 
 class ToolError(Exception):
@@ -108,7 +110,7 @@ def search_files(pattern, path='.'):
 
     hits = []
     for dirpath, dirnames, filenames in os.walk(target):
-        dirnames[:] = sorted(d for d in dirnames if d.lower() not in PROTECTED)
+        dirnames[:] = sorted(d for d in dirnames if d.lower() not in SKIP_DIRS)
         for name in sorted(dirnames) + sorted(filenames):
             if fnmatch.fnmatch(name, pattern):
                 hits.append(_rel(os.path.join(dirpath, name)))
