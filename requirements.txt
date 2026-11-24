@@ -1,4 +1,14 @@
-openai
-python-dotenv
-fastapi
-uvicorn
+# 第三方依赖（Python 标准库以外的东西都在这里）
+#
+# 安装：pip install -r requirements.txt
+# 说明：starlette / click / h11 / anyio 等是下面这些包的传递依赖，
+#       pip 会自动装，不需要写在这里。
+
+# 大模型 API 与配置读取
+openai==3.57.0
+python-dotenv==1.2.4
+
+# Web 服务（server.py）
+fastapi==0.165.0
+uvicorn==0.54.0
+pydantic==2.14.4
