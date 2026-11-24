@@ -136,3 +136,11 @@ dmypy.json
 
 # Cython debug symbols
 cython_debug/
+
+# 本地对话数据库
+*.db
+*.db-journal
+
+# IDE 配置（VS Code / PyCharm 自动生成，与项目逻辑无关）
+.idea/
+.vscode/

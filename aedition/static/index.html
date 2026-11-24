@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>鲸鱼娘</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="avatar">🐋</span>
+        <div class="brand-text">
+          <h1>鲸鱼娘</h1>
+          <p class="status"><span class="dot"></span>在线</p>
+        </div>
+      </div>
+      <button id="reset" class="ghost" type="button">清空对话</button>
+    </header>
+
+    <main id="chat" class="chat" aria-live="polite">
+      <div class="empty" id="empty">
+        <p class="empty-title">嗨，哥～</p>
+        <p class="empty-sub">随便聊点什么都行，我懒得反驳你。</p>
+      </div>
+    </main>
+
+    <form id="form" class="composer">
+      <textarea id="input" rows="1" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）" autofocus></textarea>
+      <button id="send" class="send" type="submit" aria-label="发送">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3.4 20.4 21 12 3.4 3.6l.02 6.5L15 12 3.42 13.9z"/>
+        </svg>
+      </button>
+    </form>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
