@@ -1,18 +1,15 @@
 """文件操作工具，供 agent.py 的 function calling 调用。
 
-安全约束（重要）：
-- 所有路径都限制在工作目录内（默认是项目根目录，可用环境变量 AGENT_WORKSPACE 覆盖）；
-  绝对路径也必须在工作目录之内，`../` 越界会被拒绝。。
+安全措施：
 - delete_file 只删普通文件，不删目录，不会递归。
 - 读、写都有大小上限，二进制文件不读。
 """
-
 import fnmatch
 import functools
 import logging
 import os
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)       #ai加的
 
 ROOT = os.path.realpath(
     os.environ.get('AGENT_WORKSPACE')
