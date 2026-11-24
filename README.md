@@ -137,21 +137,39 @@ cd min_agentbase
 
 **第 1 步：创建虚拟环境**（只需一次）
 
-```powershell
-# Windows
-python -m venv .venv
+**Windows（PowerShell）**
 
-# macOS / Linux
+```powershell
+python -m venv .venv
+```
+
+**macOS / Linux**
+
+```bash
 python3 -m venv .venv
 ```
 
+> 建成之后，解释器位置是固定的：
+>
+> | 系统 | 解释器路径 |
+> |---|---|
+> | Windows | `.venv\Scripts\python.exe` |
+> | macOS / Linux | `.venv/bin/python` |
+>
+> 后面所有命令都按这个规则写。**在 Windows 上敲 `.venv/bin/python` 会报
+> "无法将…项识别为 cmdlet、函数、脚本文件或可运行程序的名称"** —— 因为 Windows 上没有 `bin` 目录。
+
 **第 2 步：安装依赖**（只需一次）
 
-```powershell
-# Windows
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+**Windows（PowerShell）**
 
-# macOS / Linux
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+**macOS / Linux**
+
+```bash
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
@@ -181,11 +199,15 @@ pydantic==2.14.4        定义请求体
 
 **第 1 步：复制模板**
 
-```powershell
-# Windows
-copy .env.example .env
+**Windows（PowerShell）**
 
-# macOS / Linux
+```powershell
+copy .env.example .env
+```
+
+**macOS / Linux**
+
+```bash
 cp .env.example .env
 ```
 
@@ -236,11 +258,17 @@ cd aedition
 
 **2. 启动**
 
+**Windows（PowerShell）**
+
 ```powershell
 ..\.venv\Scripts\python.exe nostreamdb.py
 ```
 
-（macOS / Linux：`../.venv/bin/python nostreamdb.py`）
+**macOS / Linux**
+
+```bash
+../.venv/bin/python nostreamdb.py
+```
 
 **3. 看到提示符就说明成功了**
 
@@ -289,11 +317,17 @@ cd aedition
 
 **2. 启动服务**
 
+**Windows（PowerShell）**
+
 ```powershell
 ..\.venv\Scripts\python.exe -m uvicorn server:app --reload --port 8000
 ```
 
-（macOS / Linux：`../.venv/bin/python -m uvicorn server:app --reload --port 8000`）
+**macOS / Linux**
+
+```bash
+../.venv/bin/python -m uvicorn server:app --reload --port 8000
+```
 
 看到这几行就是起来了：
 
@@ -361,6 +395,7 @@ FastAPI 自带一个可点的接口文档：<http://127.0.0.1:8000/docs>
 | 终端里中文变乱码 | Windows 控制台编码问题 | 只是显示问题，不影响功能；可先执行 `chcp 65001` |
 | 改了 `.env` 没生效 | `--reload` 只监听 `.py` | 手动重启服务 |
 | `ModuleNotFoundError: No module named 'agent'` | 不在 `aedition` 目录下运行 | `cd aedition`，或用 `--app-dir aedition` |
+| `.venv/bin/python : 无法将...项识别为 cmdlet...` | **在 Windows 上用了 macOS/Linux 的路径** | 改用 `.\.venv\Scripts\python.exe`；Windows 的虚拟环境里没有 `bin` 目录 |
 
 ---
 
