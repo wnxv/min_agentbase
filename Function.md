@@ -9,6 +9,7 @@
 ```
 min_agentbase/
 ├── .env                        # 密钥与模型配置（不进版本库）
+├── .env.example                # 配置项清单（只有键名，不含真实值）
 ├── requirements.txt            # 依赖清单
 ├── Function.md                 # 本文
 └── aedition/
@@ -263,7 +264,17 @@ cd D:\vscode\front-backend\min_agentbase\aedition
 
 ```powershell
 python -m pip install -r requirements.txt
+copy .env.example .env          # 然后打开 .env，把密钥换成自己的
 ```
+
+`.env` 里放的是密钥，已被 `.gitignore` 忽略、不进仓库；`.env.example` 是"该配哪些项"的清单，本身不含真实值，可以安全提交。里面一共 4 项：
+
+| 键 | 是否必填 | 作用 |
+|---|---|---|
+| `OPENAI_API_KEY` | 必填 | 模型接口的密钥 |
+| `OPENAI_BASE_URL` | 必填 | 接口地址，如 `https://api.deepseek.com/v1` |
+| `AGENT_MODEL` | 必填 | 模型名，如 `deepseek-flash` |
+| `AGENT_WORKSPACE` | 可选 | 文件工具的活动范围，默认项目根目录，必须写绝对路径 |
 
 **关于 `whale.db`**
 
