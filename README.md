@@ -2,7 +2,7 @@
 
 一个跑在自己电脑上的 AI 聊天助手：能聊天，也能**读写你机器上的文件**。
 提供两个入口 —— 命令行和浏览器（网页）。
-
+> 因为这也是我的作业，文件的只能划分我放在了Function.md
 > 第一次接触这个项目，建议先看 [prerequisites.md](./prerequisites.md)：
 > 它讲清了 `os` / `json` / `dotenv` / `openai` 这些库是干什么的、JSON 和字典的区别、
 > 模型返回的对象长什么样，以及 **function calling（工具调用）的完整规范**。
