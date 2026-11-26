@@ -8,7 +8,7 @@ import fnmatch
 import functools
 import logging
 import os
-
+from cmdtools import record_observation as record 
 logger = logging.getLogger(__name__)       #ai加的
 
 ROOT = os.path.realpath(
@@ -50,8 +50,8 @@ def _resolve(path):
     raw = str(path or '.').strip() or '.'
     target = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(ROOT, raw))
 
-    root_norm = os.path.normcase(ROOT)
-    target_norm = os.path.normcase(target)
+    # root_norm = os.path.normcase(ROOT)
+    # target_norm = os.path.normcase(target)
     # if target_norm != root_norm and not target_norm.startswith(root_norm + os.sep):
     #     raise ToolError(f'路径越界：{path} 不在工作目录 {ROOT} 内')
 
@@ -148,6 +148,7 @@ def read_file(path, start=1, end=None):
     if not chunk:
         return header + '\n（该范围内没有内容）'
     body = '\n'.join(f'{i:>4}| {line}' for i, line in enumerate(chunk, first))
+    record(target)
     return header + '\n' + body
 
 

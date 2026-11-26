@@ -1,8 +1,8 @@
 # deepu whale 🐋
 
-一个跑在自己电脑上的 AI 聊天助手：能聊天，也能**读写你机器上的文件**。
+一个跑在自己电脑上的 AI 聊天助手：能聊天，也能**读写你机器上的文件、执行命令**。
 提供两个入口 —— 命令行和浏览器（网页）。
-> 因为这也是我的作业，文件的只能划分我放在了Function.md
+> 因为这也是我的作业，文件的职责划分我放在了Function.md
 > 第一次接触这个项目，建议先看 [prerequisites.md](./prerequisites.md)：
 > 它讲清了 `os` / `json` / `dotenv` / `openai` 这些库是干什么的、JSON 和字典的区别、
 > 模型返回的对象长什么样，以及 **function calling（工具调用）的完整规范**。
@@ -23,6 +23,10 @@
 - [五、方式二：网页版](#五方式二网页版)
 - [六、常见问题](#六常见问题)
 - [七、项目发展方向](#七项目发展方向)
+  - [1. 多会话隔离](#1-多会话隔离多实例)
+  - [2. 接入标准数据库](#2-接入标准数据库)
+  - [3. 添加新的工具](#3-在-filetoolspy-里添加工具)
+  - [4. 复杂任务下多工具调用的妥善处理](#4-复杂任务下多工具调用的妥善处理构想阶段)
 - [八、相关文档](#八相关文档)
 
 ---
@@ -43,13 +47,14 @@
                           agent.py
                     ├─ messages[]   对话历史
                     ├─ chat()       工具调用循环
+                    ├─ _run_one()   参数校验 + 分发
                     └─ TOOLS / TOOLS_SCHEMA
-                     ┌────────┴────────┐
-                     ▼                 ▼
-              大模型 API          filetools.py
-            (OpenAI 兼容)      列/搜/读/写/改/删
-                     ▲                 │
-                     └── 工具结果回传 ──┘
+              ┌───────────────┼───────────────┐
+              ▼               ▼               ▼
+        大模型 API      filetools.py      cmdtools.py
+      (OpenAI 兼容)   列/搜/读/写/改/删    run_command
+              ▲               │               │
+              └────── 工具结果回传 ────────────┘
 ```
 
 ### 一次"带工具"的对话发生了什么
@@ -61,10 +66,9 @@
                 │                                      │
                 │   ◀──────────  tool_calls  ──────────┘
                 │
-                ├─▶ ② 按 name 在 TOOLS 里找到对应函数
-                ├─▶ ③ json.loads 解析 arguments 并执行
-                ├─▶ ④ 结果作为 role="tool" 追加进 messages
-                └─▶ ⑤ 带着工具结果再问一次 ──▶ 大模型
+                ├─▶ ② _run_one()：查 TOOLS → 校验参数名 → 执行
+                ├─▶ ③ 结果作为 role="tool" 追加进 messages
+                └─▶ ④ 带着工具结果再问一次 ──▶ 大模型
                                                │
                      ◀───── 最终文字回答 ──────┘
 ```
@@ -73,13 +77,29 @@
 真正的执行由 `agent.py` 里的循环完成。这也是为什么需要 `TOOLS_SCHEMA`（给模型看的菜单）
 和 `TOOLS`（给程序用的名字→函数映射）两份东西。
 
-### 三个核心文件
+### 核心文件
 
 | 文件 | 一句话职责 |
 |---|---|
-| `aedition/agent.py` | **大脑**：持有对话历史，调用模型，处理工具调用循环 |
-| `aedition/filetools.py` | **手脚**：6 个文件操作工具的实现 + 给模型看的 schema |
+| `aedition/agent.py` | **大脑**：持有对话历史，调用模型，处理工具调用循环，校验并分发工具调用 |
+| `aedition/filetools.py` | **手脚（文件）**：6 个文件操作工具 + 对应 schema |
+| `aedition/cmdtools.py` | **手脚（命令）**：`run_command` 执行 shell 命令，带超时/截断/高危闸门 |
 | `aedition/server.py` | **门面**：把 `agent.chat()` 包装成 HTTP 接口，顺便把网页发出去 |
+
+### 她现在会做什么（8 个工具）
+
+| 工具 | 能干什么 |
+|---|---|
+| `gettime` | 获取当前日期时间 |
+| `list_files` / `search_files` | 列目录、按名字搜文件 |
+| `read_file` / `write_file` / `replace_in_file` / `delete_file` | 读、写、精确替换、删文件 |
+| `run_command` | **执行任意 shell 命令**，返回 stdout/stderr 和退出码 |
+
+**⚠️ 关于 `run_command`**：它等于把终端交给模型。虽然内置了三道防护
+（`workdir` 越界拒绝、高危命令要求确认、fork bomb 之类直接拒绝），
+**但它仍然能读写任意文件、安装软件、发网络请求**。在自己电脑上只给自己用时问题不大，
+一旦要给别人用，务必先看[发展方向第 4 条](#4-复杂任务下多工具调用的妥善处理构想阶段)
+和 `cmdtools.py` 顶部的安全说明。
 
 ---
 
@@ -96,8 +116,10 @@ min_agentbase/
 ├── LICENSE
 ├── offical_call.py            ← 最简单的单次调用示例，适合入门
 └── aedition/
-    ├── agent.py               ← Agent 类：对话与工具调用循环
+    ├── __init__.py            ← 空文件（内部仍是平铺 import，不能用 `-m aedition.server`）
+    ├── agent.py               ← Agent 类：对话循环 + 工具分发（_run_one）
     ├── filetools.py           ← 文件工具（6 个）
+    ├── cmdtools.py            ← 命令工具（run_command，1 个）补加，这个不要问我，我也不会..
     ├── server.py              ← FastAPI 入口
     ├── nostreamdb.py          ← 命令行入口
     ├── nostreamdb_original.py ← 改造前的原版存档，可单独运行
@@ -394,7 +416,7 @@ FastAPI 自带一个可点的接口文档：<http://127.0.0.1:8000/docs>
 | `[Errno 10048] 端口被占用` | 已有一个服务在跑 | 换端口，或杀掉旧进程：`Get-NetTCPConnection -LocalPort 8000 -State Listen \| ForEach-Object { Stop-Process -Id $_.OwningProcess }` |
 | 终端里中文变乱码 | Windows 控制台编码问题 | 只是显示问题，不影响功能；可先执行 `chcp 65001` |
 | 改了 `.env` 没生效 | `--reload` 只监听 `.py` | 手动重启服务 |
-| `ModuleNotFoundError: No module named 'agent'` | 不在 `aedition` 目录下运行 | `cd aedition`，或用 `--app-dir aedition` |
+| `ModuleNotFoundError: No module named 'agent'` | 不在 `aedition` 目录下运行 | `cd aedition`，或用 `--app-dir aedition`。**不要**用 `-m aedition.server`，内部是平铺 import，包形式跑不起来 |
 | `.venv/bin/python : 无法将...项识别为 cmdlet...` | **在 Windows 上用了 macOS/Linux 的路径** | 改用 `.\.venv\Scripts\python.exe`；Windows 的虚拟环境里没有 `bin` 目录 |
 
 ---
@@ -564,12 +586,88 @@ me：在项目根目录建一个 notes 文件夹
 如果没有加进 `FILE_TOOLS`，会出现 `KeyError: 'make_dir'`；
 如果 schema 里的 `name` 和字典的键不一致，模型调用的名字就找不到函数。
 
-**写 `description` 的建议**：它是模型唯一的判断依据。
+**写 `description` 的建议**：它是模型唯一的判断依据。  
 "创建目录"太笼统，写清"父目录不存在会一起创建""已存在时不会报错"会让调用更准。
 
-**加其它类型的工具**：同样的四步。比如"发 HTTP 请求"用 `requests`，
-"执行命令"用 `subprocess`。但**后者风险很高**（等于把整台机器交给模型），
-加之前想清楚，最好加上白名单或人工确认。
+**加其它类型的工具**：同样的四步。命令执行类的工具已经在 [cmdtools.py](./aedition/cmdtools.py) 里了，
+它示范了这类工具**必须**配齐的东西：超时、输出截断、工作目录校验、高危命令闸门。
+再往上加（比如"发 HTTP 请求""操作数据库"）可以照抄这个骨架 —— 但每加一个，
+模型能碰到的东西就多一样，**风险是叠加的**。
+
+### 4. 复杂任务下多工具调用的妥善处理（构想阶段）
+
+> 这一条还没有实现，只是把问题、现状和几条可能的思路记下来。**欢迎补充意见。**
+
+#### 现状：串行执行 + 全量回填 + 全量重来
+
+现在的代码是这样一个结构：
+
+```python
+for _ in range(circle):                          # 最多 12 轮
+    resp = 调用模型(messages)
+    if not resp.tool_calls: return resp.content  # 没有工具调用 = 最终答案
+
+    for call in resp.tool_calls:                 # ← 一次可能有好几个
+        result = self._run_one(call)             # ← 一个接一个，串行
+        messages.append({'role': 'tool', ...})   # ← 逐个回填
+    # 循环回到开头：带着全部工具结果重新问模型
+```
+
+也就是说：
+
+```
+第 N 轮：模型一次吐出 [call_1, call_2, call_3]
+              │
+              ├─ call_1 执行 → 结果1 进 messages
+              ├─ call_2 执行 → 结果2 进 messages      ← 不管 call_1 成功没成功
+              └─ call_3 执行 → 结果3 进 messages
+              │
+第 N+1 轮：把含 3 条结果的 messages 整体丢回模型，让它重新判断
+```
+
+#### 复杂任务为什么一定会暴露问题
+
+任务一复杂，工具调用次数必然上去，量变引起质变，冒出三个新情况：
+
+| 情况 | 表现 |
+|---|---|
+| **一次返回多个 call** | 模型会把"能一起做的"打包返回，比如同时读 3 个文件。现在的 `for` 会串行跑，白白浪费可以并行的机会 |
+| **模型在猜参数** | 任务链一长，模型不可能每步都确知参数。它会给 `path` 猜个"大概是对"的值，然后靠下一轮结果纠错 |
+| **前面的失败污染后面的** | `call_1` 是"读 config.json"，失败了；`call_2` 是"按 config 内容改 setting.py"，仍然照跑，于是改出个错的东西 |
+
+第三点最要命 —— **现在只要有一个工具返回不符合预期，后面的工具仍然会盲目执行**。
+
+顺带一提：模型其实有一定的自我纠错能力。第 N+1 轮它看到 `messages` 里多了几条工具结果，
+这一轮给出的 `tool_calls` 往往比上一轮更贴合任务（因为它多了信息）。这是当前设计的优点 ——
+但**前提是模型能看懂"哪一步失败了"**，而现在的回填方式并不能保证这一点。
+
+#### 问题的本质：工具结果缺少"状态"
+
+现在回填的内容长这样（全部都是**普通字符串**）：
+
+```python
+{'role': 'tool', 'tool_call_id': call.id, 'content': '错误：文件不存在：config.json'}
+{'role': 'tool', 'tool_call_id': call.id, 'content': '已写入 setting.py'}
+```
+
+模型只能靠**读中文**来判断成功还是失败。可行，但很脆：
+
+```
+① 成功/失败没有结构化标记 → 模型可能把 "错误：..." 当成正常返回
+② 失败原因没有分类     → 分不清"参数错（该改参数重试）"和"环境错（重试也没用）"
+③ 无法表达"跳过了"     → 因为前一步失败而没执行的工具，该怎么告诉模型？
+```
+
+#### 还没想清楚的地方
+
+- 依赖关系到底怎么拿？让模型在参数里声明，还是靠"文件路径"反推？
+- 中止策略太激进，会不会让本来能靠后面步骤补救的任务提前失败？
+- 并行执行时，`run_command` 这种会改环境的工具怎么和只读工具混在一起跑？
+- 失败重试的判定标准（`retryable`）由工具作者写死，还是让模型判断？
+- 如果模型连续几轮都在同一个地方失败，怎么跳出死循环（现在只靠 `circle` 上限兜底，最后返回一句"工具调用太多了"）？
+
+这些都没有答案。目前能确定的是：**先把工具结果的状态表达清楚**，
+后面的策略才有判断依据。
 
 ---
 

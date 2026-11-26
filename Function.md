@@ -13,8 +13,10 @@ min_agentbase/
 ├── requirements.txt            # 库依赖清单
 ├── Function.md                 # 本文
 └── aedition/
-    ├── agent.py                # 【核心】对话逻辑，可被任意程序调用
-    ├── filetools.py            # 【工具】读写删查文件，带沙箱限制
+    ├── __init__.py             # 空文件。注意：内部仍是平铺 import，包形式（-m aedition.server）跑不起来
+    ├── agent.py                # 【核心】对话逻辑 + 工具分发，可被任意程序调用
+    ├── filetools.py            # 【工具】读写删查文件
+    ├── cmdtools.py             # 【工具】执行 shell 命令（run_command）
     ├── server.py               # 【Web】FastAPI 服务，把 agent 暴露成 HTTP 接口，ai写的
     ├── nostreamdb.py           # 【入口】命令行版，18 行的壳子
     ├── nostreamdb_original.py  # 【存档】改造前的原版，完全独立可运行
@@ -87,9 +89,33 @@ min_agentbase/
 from agent import Agent
 
 deepu = Agent()                     # 每个实例一份独立历史，存在内存里
-Res = bot.chat('你好')           # 返回字符串；工具调用循环在其中完成
+Res = deepu.chat('你好')            # 返回字符串；工具调用循环在其中完成
 deepu.reset()                       # 清空历史，回到只剩 system 提示词
 ```
+
+#### 工具分发：`_run_one()`
+
+`chat()` 里每拿到一个 `call`，就交给 `_run_one(call)` 执行。它专门兜住**模型可能犯的错**，
+避免一个坏参数把整轮对话打成 500：
+
+| 检查 | 对应异常 | 返回给模型的话 |
+|---|---|---|
+| `TOOLS.get(name)` 取不到 | 原本会 `KeyError` | `错误：没有工具 'xxx'，可用：...` |
+| `json.loads(arguments)` 失败 | `JSONDecodeError` | `错误：参数不是合法 JSON（...）` |
+| 解析结果不是 dict | `TypeError` | `错误：参数必须是 JSON 对象，收到 list` |
+| 参数名与形参不符 | 原本会 `TypeError` | `错误：xxx 不认识参数 ['y']，它接受 [...]` |
+
+第四项用 `inspect.signature(func).parameters` 拿到函数的形参名，再与模型给的 `args` 键做差集：
+
+```python
+ok = set(inspect.signature(func).parameters)   # 形参名集合
+extra = set(args) - ok                         # 模型多给的
+if extra:
+    return f'错误：{name} 不认识参数 {sorted(extra)}，它接受 {sorted(ok)}'
+```
+
+**为什么这个信息要返回给模型而不是直接抛异常？** 因为模型能读懂这句话并自我修正
+（下一轮会换个参数名重试），而抛异常只会让这一轮整体失败、被外层 `del self.messages[number:]` 回滚。
 
 ### 2.2 `server.py` ← 原文件没有的，全新文件，ai加的web框架，不是很懂...
 
@@ -164,11 +190,81 @@ if __name__ == '__main__':
 **怎么接进对话**：`agent.py` 里只加了两行合并逻辑，其它流程完全不变：
 
 ```python
-TOOLS_SCHEMA = [ ...原来的 gettime... ] + FILE_TOOLS_SCHEMA
-TOOLS = {'gettime': gettime, **FILE_TOOLS}
+TOOLS_SCHEMA = [ ...原来的 gettime... ] + FILE_TOOLS_SCHEMA + CMD_TOOLS_SCHEMA
+TOOLS = {'gettime': gettime, **FILE_TOOLS, **CMD_TOOLS}
 ```
 
-模型返回 `tool_calls` 时，`_run_tool` 按名字从 `TOOLS` 里取函数执行，把返回的字符串作为 `role: tool` 的消息回填。这些工具出错时也只会返回一句「错误：...」，不会把整个对话打断。
+模型返回 `tool_calls` 时，`_run_one` 按名字从 `TOOLS` 里取函数执行，把返回的字符串作为 `role: tool` 的消息回填。这些工具出错时也只会返回一句「错误：...」，不会把整个对话打断。
+
+### 2.5 `cmdtools.py` —— 命令执行工具
+
+只提供**一个**工具，但把"跑命令"这件事该有的坑都堵上了：
+
+| 能力 | 实现方式 |
+|---|---|
+| 执行一条 shell 命令 | Windows 走 `pwsh.exe`（没有则 `powershell.exe`），Linux/macOS 走 `/bin/sh -c` |
+| 每次都干净 | 每次调用**全新子进程**，变量、`cd`、后台任务都不跨调用保留 |
+| 指定目录 | `workdir` 参数，相对项目根解析，**越界拒绝** |
+| 非零退出码不吞掉 | 结果里带 `[exit code: N]`，让模型自己判断失败原因 |
+| 长输出不撑爆上下文 | 超过 60 KB 保留头 8 KB + 尾 48 KB，**完整内容落盘到临时文件**并报告路径 |
+| 不无限挂起 | `timeout` 默认 120 秒、上限 600 秒，到期 `proc.kill()` |
+| 交互式命令不卡死 | `stdin=DEVNULL`，等输入的命令直接读到 EOF 退出 |
+| 高危命令要确认 | `rm -rf`、`git reset --hard`、`DROP TABLE` 等首次**不执行**，返回"[需要确认]"要求模型先向用户解释，拿到同意后带 `confirmed=true` 重试 |
+| 绝对禁止的命令 | fork bomb、`rm -rf /`、`curl … \| sh` 直接拒绝，连确认的机会都不给 |
+
+**两道闸门的区别**
+
+```
+DENY_PATTERNS   → 命中就直接 raise，永不执行（fork bomb、管道执行远程脚本）
+HIGH_RISK       → 命中且未 confirmed → 返回文字要求确认，不执行
+                  命中且 confirmed=True → 正常执行
+```
+
+**观察记账：命令动过哪些文件，模型能知道**
+
+这是 `cmdtools.py` 与 `filetools.py` 之间唯一的耦合点：
+
+```
+filetools.read_file()  →  cmdtools.record_observation(路径)   # 记下"这个文件被看过了"
+cmdtools.run_command() →  执行前后对比这些文件的 size+mtime  # 算出改动清单
+                       →  附在结果末尾："本次命令改变了 a.py；如需再次编辑请先 read_file"
+```
+
+```python
+# filetools.py 顶部
+from cmdtools import record_observation as record
+# filetools.read_file() 成功读完文件后
+record(target)
+```
+
+好处是：模型用命令改了文件之后，不会拿着**过期的**文件内容去做 `replace_in_file`。
+
+**为什么 `workdir` 是参数而不是让模型 `cd`？**
+因为每次调用都是独立进程，上一条命令里的 `cd` 根本不会保留。写在 schema 里明确提示
+"不要依赖上一条命令里的 cd"，能减少模型白跑一趟。
+
+**参数**
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `command` | 是 | 要执行的命令 |
+| `description` | 否 | 5–10 词说明这条命令在做什么，用于日志展示 |
+| `workdir` | 否 | 工作目录，必须在工作区内，默认 `.` |
+| `timeout` | 否 | 超时秒数，默认 120，上限 600 |
+| `confirmed` | 否 | 用户已明确确认高危命令时传 `true` |
+
+**在 `agent.py` 里怎么接**
+
+和 `filetools.py` 完全一样的模式，不需要任何新机制：
+
+```python
+from cmdtools import CMD_TOOLS, CMD_TOOLS_SCHEMA
+
+TOOLS_SCHEMA = [ ...gettime... ] + FILE_TOOLS_SCHEMA + CMD_TOOLS_SCHEMA
+TOOLS = {'gettime': gettime, **FILE_TOOLS, **CMD_TOOLS}
+```
+
+**单独试一下**：`python cmdtools.py` 会跑三个冒烟用例（普通命令、高危拦截、直接拒绝）。
 
 ---
 
@@ -192,7 +288,7 @@ TOOLS = {'gettime': gettime, **FILE_TOOLS}
                             {'reply': '...'} → 渲染成气泡
 ```
 
-`Agent.chat()` 内部那二十来行 —— `for _ in range(10)`、`chat.completions.create(...)`、`resp.tool_calls` 判断、`TOOLS[name](**arg)` 执行、`{'role': 'tool', ...}` 回填 —— 与原版逐行对应，一个都没删。
+`Agent.chat()` 内部那二十来行 —— `for _ in range(12)`、`chat.completions.create(...)`、`resp.tool_calls` 判断、`self._run_one(call)` 执行、`{'role': 'tool', ...}` 回填 —— 与原版逐行对应，一个都没删。唯一的差别是"执行工具"这步抽成了 `_run_one()`，由它负责参数校验和错误兜底。
 
 ---
 

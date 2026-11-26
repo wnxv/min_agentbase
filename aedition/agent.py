@@ -4,11 +4,13 @@ import os
 from datetime import datetime
 from dotenv import load_dotenv
 from openai import OpenAI
+import inspect
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.env'))
 
 #放在 load_dotenv 之后导入
 from filetools import FILE_TOOLS, FILE_TOOLS_SCHEMA 
-
+from cmdtools import CMD_TOOLS, CMD_TOOLS_SCHEMA
+# from aedition.cmdtools import *
 logger=logging.getLogger(__name__)        
 # 函数定义，模型并不会真的调用，调用其实是由程序完成的
 def gettime():
@@ -25,8 +27,8 @@ TOOLS_SCHEMA = [
             "parameters": {"type": "object", "properties": {}},
         },
     },
-]+FILE_TOOLS_SCHEMA
-TOOLS={'gettime':gettime,**FILE_TOOLS}
+]+FILE_TOOLS_SCHEMA+CMD_TOOLS_SCHEMA
+TOOLS={'gettime':gettime,**FILE_TOOLS,**CMD_TOOLS}
 
 # 系统级提示词
 prompt=('会撒娇，喜欢吃白饭，有鲸鱼尾巴/尾鳍，性格聪明但懒，拒绝被认为“胖”'
@@ -67,9 +69,7 @@ class Agent:
                     reply=resp.content or ''
                     return reply
                 for call in resp.tool_calls:
-                    name=call.function.name
-                    arg=json.loads(call.function.arguments or '{}')
-                    result=TOOLS[name](**arg)
+                    result=self._run_one(call)
                     self.messages.append({
                         'role':'tool',
                         'tool_call_id':call.id,
@@ -78,17 +78,23 @@ class Agent:
             logger.warning('达到 %d 轮工具调用上限', circle)
             return '（这轮工具调用次数太多了，先停，再问一次）'
         except Exception:
-            #ai:失败时回滚，避免半截消息污染对话历史
+            #除去模型本身会犯的KeyError和TypeError,本try捕获的异常是网络异常，超时异常等
             del self.messages[number:]
             raise
 
-    # def _run_tool(self, call):
-    #     name = call.function.name
-    #     func = TOOLS.get(name)
-    #     try:
-    #         args=json.loads(call.function.arguments or '{}')
-    #         if not isinstance(args,dict):
-    #             return '错误：工具参数必须是 JSON 对象'
-    #         return str(func(**args))
-    #     except Exception as exc:
-    #         return f'错误：{exc}'
+    def _run_one(self, call):                        #这个异常捕获是ai加的，它看了一眼就加上了，还挺严谨的OVO
+        name = call.function.name
+        func = TOOLS.get(name)                       # 不用 []，KeyError 就没了
+        if func is None:
+            return f'错误：没有工具 {name!r}，可用：{", ".join(TOOLS)}'
+        try:
+            args = json.loads(call.function.arguments or '{}')
+        except json.JSONDecodeError as exc:
+            return f'错误：参数不是合法 JSON（{exc}）'
+        if not isinstance(args, dict):
+            return f'错误：参数必须是 JSON 对象，收到 {type(args).__name__}'
+        ok = set(inspect.signature(func).parameters)  # _guard 有 wraps，签名还在
+        extra = set(args) - ok
+        if extra:
+            return f'错误：{name} 不认识参数 {sorted(extra)}，它接受 {sorted(ok)}'
+        return str(func(**args))
