@@ -215,6 +215,27 @@ def delete_file(path):
     logger.warning('delete_file %s（%d 字节）', _rel(target), size)
     return f'已删除 {_rel(target)}（{size} 字节）'
 
+@_guard
+def create_folder(path, mode=0o777, exist_ok=True, verbose=False):
+    """在工作区内创建目录（含父目录），返回给模型看的结果文字。"""
+    if path is None or str(path).strip() == "":
+        raise ToolError('路径不能为空')
+
+    target = _resolve(path)
+
+    if os.path.isdir(target):
+        if not exist_ok:
+            raise ToolError(f'目录已存在：{_rel(target)}')
+        return f'该文件夹已存在：{_rel(target)}'
+
+    if os.path.exists(target):
+        raise ToolError(f'同名文件已存在，无法创建目录：{_rel(target)}')
+
+    os.makedirs(target, mode=mode, exist_ok=exist_ok)
+
+    if verbose:
+        print(f'[create_folder] 已就绪：{_rel(target)}')
+    return f'目录已添加：{_rel(target)}'
 
 FILE_TOOLS = {
     'list_files': list_files,
@@ -223,6 +244,7 @@ FILE_TOOLS = {
     'write_file': write_file,
     'replace_in_file': replace_in_file,
     'delete_file': delete_file,
+    'create_folder':create_folder
 }
 
 FILE_TOOLS_SCHEMA = [
@@ -320,6 +342,22 @@ FILE_TOOLS_SCHEMA = [
                 'type': 'object',
                 'properties': {
                     'path': {'type': 'string', 'description': '要删除的文件路径，相对项目根目录'},
+                },
+                'required': ['path'],
+            },
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'create_folder',
+            'description': '创建文件夹，父目录不存在会自动逐级创建；已经存在时默认直接返回成功',
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'path': {'type': 'string', 'description': '要创建的文件夹路径，相对项目根目录，如 logs/2024'},
+                    'exist_ok': {'type': 'boolean', 'description': '文件夹已存在时是否算成功，默认 true；false 则报错'},
+                    'verbose': {'type': 'boolean', 'description': '是否打印创建结果，默认 false'},
                 },
                 'required': ['path'],
             },
