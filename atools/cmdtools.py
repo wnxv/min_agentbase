@@ -1,19 +1,4 @@
 """命令执行工具，供 agent.py 的 function calling 调用。
-1. 每次调用 = 全新子进程，无状态；cwd 不跨调用保留，所以提供 workdir 参数
-   （对应 DSH "pass workdir instead of using cd"）。
-2. stdout/stderr 分开采集并合并回传，附带退出码；非零退出码要原样报告，
-   让模型自己判断失败原因，而不是工具替它吞掉。
-3. 输出截断：只保留头尾、完整落盘到临时文件并报告路径
-   （对应 DSH "long output is truncated to its tail; full output saved to a file"）。
-4. 超时保护：到期杀进程，返回明确提示而不是无限挂起。
-5. 高危命令闸门：命中破坏性模式时不执行，返回一段要求确认的文字——
-   模型必须先向用户说明「做什么·为什么·影响什么」，拿到肯定回复后带
-   confirmed=True 重试（对应 AGENTS.md 的高危命令纪律 + DSH 审批策略）。
-6. 观察记账联动：命令可能改工作区里的文件，执行后把工作区文件指纹
-   与 observed-state 对比，把变动清单附在结果里——这样模型对"命令动过
-   哪些文件"有感知，也让后续 write/replace 的版本守卫能识别外部改动
-   （对应 DSH fs-observation-policy 的 present/absent 记账思想）。
-
 安全措施汇总：
 - 默认 cwd 锁定 ROOT，workdir 越界拒绝。
 - 高危模式拦截（rm -rf /、git reset --hard、DROP TABLE 等）。

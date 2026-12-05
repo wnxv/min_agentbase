@@ -1,4 +1,12 @@
-from agent import Agent
+import os
+import sys
+
+# 直接 python nostream/nostreamdb.py 时把项目根加进 sys.path
+if not __package__:
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from nostream.agent import Agent
+
 if __name__=='__main__':
     deepu=Agent()
     while True:

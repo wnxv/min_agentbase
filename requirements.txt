@@ -8,7 +8,16 @@
 openai==3.57.0
 python-dotenv==1.2.4
 
-# Web 服务（server.py）
+# Web 服务（nostream/server.py）
 fastapi==0.165.0
 uvicorn==0.54.0
 pydantic==2.14.4
+
+# 视觉 / 图像生成（atools/visualtools.py）
+ollama==0.6.5
+diffusers==0.43.0
+pillow==13.0.0          # visualtools 自己 from PIL import Image
+accelerate==1.16.0      # 显存 < 10G 时走 enable_model_cpu_offload，没有它会退化成慢速方案
+
+# torch 要按显卡选 CUDA 版本，没法在 requirements 里通用地 pin，单独装：
+#   pip install torch --index-url https://download.pytorch.org/whl/cu132

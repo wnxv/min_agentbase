@@ -8,7 +8,7 @@ import fnmatch
 import functools
 import logging
 import os
-from cmdtools import record_observation as record 
+from atools.cmdtools import record_observation as record 
 logger = logging.getLogger(__name__)       #ai加的
 
 ROOT = os.path.realpath(

@@ -1,6 +1,6 @@
 # deepu whale 🐋
 
-一个跑在自己电脑上的 AI 聊天助手：能聊天，也能**读写你机器上的文件、执行命令**。
+一个跑在自己电脑上的 AI 聊天助手：能聊天，也能**读写你机器上的文件、执行命令、看图、用本地显卡画图**。
 提供两个入口 —— 命令行和浏览器（网页）。
 > 因为这也是我的作业，文件的职责划分我放在了Function.md
 > 第一次接触这个项目，建议先看 [prerequisites.md](./prerequisites.md)：
@@ -40,21 +40,23 @@
                     ┌─────────┴─────────┐
           浏览器访问  │                   │  终端里敲字
                     ▼                   ▼
-             server.py            nostreamdb.py
-        (FastAPI + 托管网页)      (命令行循环)
+          nostream/server.py      nostream/nostreamdb.py
+        (FastAPI + 托管网页)        (命令行循环)
                     └─────────┬─────────┘
                               ▼
-                          agent.py
+                      nostream/agent.py
                     ├─ messages[]   对话历史
                     ├─ chat()       工具调用循环
                     ├─ _run_one()   参数校验 + 分发
                     └─ TOOLS / TOOLS_SCHEMA
-              ┌───────────────┼───────────────┐
-              ▼               ▼               ▼
-        大模型 API      filetools.py      cmdtools.py
-      (OpenAI 兼容)   列/搜/读/写/改/删    run_command
-              ▲               │               │
-              └────── 工具结果回传 ────────────┘
+              ┌───────────┬───┴───────┬───────────────┐
+              ▼           ▼           ▼               ▼
+        大模型 API   atools/       atools/         atools/
+      (OpenAI 兼容)  filetools.py  cmdtools.py     visualtools.py
+                   列/搜/读/写/   run_command      identify_image
+                   改/删/建目录                   generate_image
+              ▲           │           │               │
+              └────── 工具结果回传 ───┴───────────────┘
 ```
 
 ### 一次"带工具"的对话发生了什么
@@ -81,25 +83,37 @@
 
 | 文件 | 一句话职责 |
 |---|---|
-| `aedition/agent.py` | **大脑**：持有对话历史，调用模型，处理工具调用循环，校验并分发工具调用 |
-| `aedition/filetools.py` | **手脚（文件）**：6 个文件操作工具 + 对应 schema |
-| `aedition/cmdtools.py` | **手脚（命令）**：`run_command` 执行 shell 命令，带超时/截断/高危闸门 |
-| `aedition/server.py` | **门面**：把 `agent.chat()` 包装成 HTTP 接口，顺便把网页发出去 |
+| `nostream/agent.py` | **大脑**：持有对话历史，调用模型，处理工具调用循环，校验并分发工具调用 |
+| `nostream/server.py` | **门面**：把 `agent.chat()` 包装成 HTTP 接口，顺便把网页发出去 |
+| `nostream/nostreamdb.py` | **命令行入口**：一个 `input()` 循环，把打字的内容丢给 `agent.chat()` |
+| `atools/filetools.py` | **手脚（文件）**：7 个文件操作工具 + 对应 schema |
+| `atools/cmdtools.py` | **手脚（命令）**：`run_command` 执行 shell 命令，带超时/截断/高危闸门 |
+| `atools/visualtools.py` | **眼睛和手（视觉）**：`identify_image` 看图回答、`generate_image` 用本地显卡画图 |
+| `atools/feeltools.py` | **小工具**：`gettime` 当前时间 |
+| `prompt.md` | 系统提示词（人设），启动时读进 `Agent` |
 
-### 她现在会做什么（8 个工具）
+### 她现在会做什么（11 个工具）
 
 | 工具 | 能干什么 |
 |---|---|
 | `gettime` | 获取当前日期时间 |
 | `list_files` / `search_files` | 列目录、按名字搜文件 |
 | `read_file` / `write_file` / `replace_in_file` / `delete_file` | 读、写、精确替换、删文件 |
+| `create_folder` | 建目录（父目录一起建） |
 | `run_command` | **执行任意 shell 命令**，返回 stdout/stderr 和退出码 |
+| `identify_image` | 把图片丢给本地 `qwen3-vl:4b`（走 ollama），回答"图里有几个人""写的什么字" |
+| `generate_image` | 用本地 SDXL 权重画一张图，**默认存到项目根目录的 `image/` 下**，返回绝对路径 |
 
 **⚠️ 关于 `run_command`**：它等于把终端交给模型。虽然内置了三道防护
 （`workdir` 越界拒绝、高危命令要求确认、fork bomb 之类直接拒绝），
 **但它仍然能读写任意文件、安装软件、发网络请求**。在自己电脑上只给自己用时问题不大，
 一旦要给别人用，务必先看[发展方向第 4 条](#4-复杂任务下多工具调用的妥善处理构想阶段)
 和 `cmdtools.py` 顶部的安全说明。
+
+**⚠️ 关于画图**：`generate_image` 要 6.5G 的 SDXL 权重 + 一块像样的显卡。
+管线加载一次后会**常驻缓存**（第二次画同一个模型不再重读磁盘）；
+显存 < 10G 时自动开 CPU 卸载 + VAE 分块解码，一张图约 30~60 秒。
+没有 CUDA 也能跑，但会退回 CPU，慢到基本没法用。
 
 ---
 
@@ -111,23 +125,34 @@ min_agentbase/
 ├── prerequisites.md           ← 前备知识（强烈建议先读）
 ├── Function.md                ← 各文件职责与演进说明
 ├── requirements.txt           ← 第三方依赖及版本
+├── prompt.md                  ← 系统提示词（人设），agent 启动时读它
 ├── .env.example               ← 配置模板（复制成 .env 后填密钥）
 ├── .env                       ← 你自己的密钥（不进仓库）
 ├── LICENSE
 ├── offical_call.py            ← 最简单的单次调用示例，适合入门
-└── aedition/
-    ├── __init__.py            ← 空文件（内部仍是平铺 import，不能用 `-m aedition.server`）
+├── nostreamdb_original.py     ← 改造前的原版存档，可单独运行
+├── image/                     ← generate_image 的默认出图目录（没有会自动创建）
+├── atools/                    ← 所有工具，一个文件一类，各自导出 TOOLS / TOOLS_SCHEMA
+│   ├── __init__.py
+│   ├── filetools.py           ← 文件工具（7 个）
+│   ├── cmdtools.py            ← 命令工具（run_command，带超时/截断/高危闸门）
+│   ├── feeltools.py           ← gettime
+│   └── visualtools.py         ← 看图（ollama·qwen3-vl）+ 画图（diffusers·SDXL）
+└── nostream/                  ← 应用本体
+    ├── __init__.py
     ├── agent.py               ← Agent 类：对话循环 + 工具分发（_run_one）
-    ├── filetools.py           ← 文件工具（6 个）
-    ├── cmdtools.py            ← 命令工具（run_command，1 个）补加，这个不要问我，我也不会..
     ├── server.py              ← FastAPI 入口
     ├── nostreamdb.py          ← 命令行入口
-    ├── nostreamdb_original.py ← 改造前的原版存档，可单独运行
+    ├── whale.db               ← 早期 SQLite 存档，当前代码不读它
     └── static/                ← 网页三件套
         ├── index.html
         ├── style.css
         └── app.js
 ```
+
+> 两个包都用**绝对包导入**（`from atools.filetools import ...`、`from nostream.agent import Agent`），
+> 所以从项目根目录跑最省事；`server.py` / `nostreamdb.py` 里也加了三行 `sys.path` 引导，
+> 所以 `cd nostream` 之后再跑、或者 `uvicorn --app-dir nostream`，同样能起来。
 
 ---
 
@@ -195,7 +220,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-会装上这 5 个包（版本已锁定）：
+会装上这 9 个包（版本已锁定）：
 
 ```
 openai==3.57.0          调用大模型
@@ -203,12 +228,16 @@ python-dotenv==1.2.4    读 .env
 fastapi==0.165.0        Web 服务
 uvicorn==0.54.0         运行 Web 服务
 pydantic==2.14.4        定义请求体
+ollama==0.6.5           看图（identify_image）
+diffusers==0.43.0       画图（generate_image）的 SDXL 管线
+pillow==13.0.0          visualtools 里要 from PIL import Image
+accelerate==1.16.0      显存 < 10G 时开 CPU 卸载，否则解码会慢十几倍
 ```
 
 **第 3 步：验证**
 
 ```powershell
-.\.venv\Scripts\python.exe -c "import openai, dotenv, fastapi, uvicorn, pydantic; print('依赖 OK')"
+.\.venv\Scripts\python.exe -c "import openai, dotenv, fastapi, uvicorn, pydantic, ollama, diffusers, PIL, accelerate; print('依赖 OK')"
 ```
 
 看到 `依赖 OK` 就说明装好了。
@@ -216,6 +245,29 @@ pydantic==2.14.4        定义请求体
 > 💡 为什么命令里都写 `.\.venv\Scripts\python.exe` 而不是直接 `python`？
 > 保证用的是**这个项目自己的**解释器。直接敲 `python` 可能用的是系统 Python，
 > 里面没有这些包，就会报 `ModuleNotFoundError`。
+
+**第 4 步（只有画图才需要）：装 torch + 准备本地模型**
+
+torch 的 CUDA 版本要按显卡选，没法在 `requirements.txt` 里通用地 pin，单独装：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu132
+```
+
+确认装对了（`True` 表示能用到显卡）：
+
+```powershell
+.\.venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+```
+
+没有 NVIDIA 显卡就装 CPU 版（`pip install torch`，不带 index-url），程序能跑，但出图会非常慢。
+
+两个本地模型：
+
+| 工具 | 需要什么 | 怎么准备 |
+|---|---|---|
+| `identify_image` | ollama + `qwen3-vl:4b` | 先装 [ollama](https://ollama.com/)，再 `ollama pull qwen3-vl:4b` |
+| `generate_image` | SDXL 单文件权重（`.safetensors`） | 路径写在 `atools/visualtools.py` 的 `DEFAULT_MODEL_PATH` |
 
 ### 4. 创建 `.env` 并填入密钥
 
@@ -246,7 +298,7 @@ AGENT_MODEL=deepseek-flash
 | `OPENAI_API_KEY` | 你的 API Key，**必填** | `sk-abc123...` |
 | `OPENAI_BASE_URL` | 模型服务的接口地址 | DeepSeek：`https://api.deepseek.com/v1` |
 | `AGENT_MODEL` | 用哪个模型 | `deepseek-flash` |
-| `AGENT_WORKSPACE` | 可选。文件工具里"相对路径"的基准目录，默认项目根目录 | `D:\vscode\min_agentbase` |
+| `AGENT_WORKSPACE` | 可选。所有工具里"相对路径"的基准目录，默认项目根目录；出图的 `image/` 也跟着它走 | `D:\vscode\min_agentbase` |
 
 **第 3 步：验证配置能读到**
 
@@ -269,27 +321,25 @@ AGENT_MODEL=deepseek-flash
 
 ### 步骤
 
-**1. 进入 `aedition` 目录**
+**1. 在项目根目录打开终端**
 
-```powershell
-cd aedition
-```
+不用 `cd` 进子目录，命令里写清路径就行。
 
-> 为什么要进这个目录？`nostreamdb.py` 里有 `from agent import Agent`，
-> Python 需要在同目录找到 `agent.py`。
+> 想进目录跑也可以：`cd nostream` 之后用 `..\.venv\Scripts\python.exe nostreamdb.py`。
+> 两种方式都行 —— 入口脚本里加了三行 `sys.path` 引导，包导入和脚本导入都能找到模块。
 
 **2. 启动**
 
 **Windows（PowerShell）**
 
 ```powershell
-..\.venv\Scripts\python.exe nostreamdb.py
+.\.venv\Scripts\python.exe nostream\nostreamdb.py
 ```
 
 **macOS / Linux**
 
 ```bash
-../.venv/bin/python nostreamdb.py
+.venv/bin/python nostream/nostreamdb.py
 ```
 
 **3. 看到提示符就说明成功了**
@@ -311,12 +361,12 @@ deepu：22:43 啦哥，怎么，熬夜又不睡觉？
 
 输入 `exit` 或 `quit`，或者按 `Ctrl+C`。
 
-### 不想 `cd` 也可以
+### 不想敲路径也可以
 
-在项目根目录直接跑：
+从根目录用模块方式跑（效果一样）：
 
 ```powershell
-.\.venv\Scripts\python.exe aedition\nostreamdb.py
+.\.venv\Scripts\python.exe -m nostream.nostreamdb
 ```
 
 ### 小贴士
@@ -331,25 +381,21 @@ deepu：22:43 啦哥，怎么，熬夜又不睡觉？
 
 ### 步骤
 
-**1. 进入 `aedition` 目录**
-
-```powershell
-cd aedition
-```
-
-**2. 启动服务**
+**1. 在项目根目录启动服务**
 
 **Windows（PowerShell）**
 
 ```powershell
-..\.venv\Scripts\python.exe -m uvicorn server:app --reload --port 8000
+.\.venv\Scripts\python.exe -m uvicorn nostream.server:app --reload --port 8000
 ```
 
 **macOS / Linux**
 
 ```bash
-../.venv/bin/python -m uvicorn server:app --reload --port 8000
+.venv/bin/python -m uvicorn nostream.server:app --reload --port 8000
 ```
+
+> 也可以先 `cd nostream`，再 `..\.venv\Scripts\python.exe -m uvicorn server:app --reload --port 8000`。
 
 看到这几行就是起来了：
 
@@ -362,15 +408,15 @@ INFO:     Application startup complete.
 
 | 参数 | 作用 |
 |---|---|
-| `server:app` | 表示"`server.py` 文件里的 `app` 变量" |
+| `nostream.server:app` | 表示"`nostream/server.py` 文件里的 `app` 变量"（`cd` 进 `nostream` 后写成 `server:app`） |
 | `--reload` | 改了 `.py` 自动重启（改 `.env` 不会触发，需手动重启） |
 | `--port 8000` | 端口，被占用时换成 8001、8080 等 |
 
-**3. 打开浏览器**
+**2. 打开浏览器**
 
 访问 <http://127.0.0.1:8000>
 
-**4. 使用**
+**3. 使用**
 
 | 操作 | 效果 |
 |---|---|
@@ -379,18 +425,18 @@ INFO:     Application startup complete.
 | 右上角「清空对话」 | 清空历史，重开一段对话 |
 | 等待回复时 | 按钮转圈、出现三点动画，此时不能再发 |
 
-**5. 停止服务**
+**4. 停止服务**
 
 回到运行 uvicorn 的那个终端，按 `Ctrl+C`。
 
 > 关掉浏览器**不会**停止服务，它还在后台等你。想彻底停止必须 `Ctrl+C`。
 
-### 不想 `cd` 也可以
+### 另一种起法：`--app-dir`
 
-在项目根目录，加 `--app-dir` 指定代码目录：
+不用写包名，加 `--app-dir` 指定代码目录（入口脚本里的 `sys.path` 引导会让 `atools` 也找得到）：
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn server:app --app-dir aedition --port 8000
+.\.venv\Scripts\python.exe -m uvicorn server:app --app-dir nostream --port 8000
 ```
 
 ### 接口一览（想自己调的话）
@@ -416,7 +462,11 @@ FastAPI 自带一个可点的接口文档：<http://127.0.0.1:8000/docs>
 | `[Errno 10048] 端口被占用` | 已有一个服务在跑 | 换端口，或杀掉旧进程：`Get-NetTCPConnection -LocalPort 8000 -State Listen \| ForEach-Object { Stop-Process -Id $_.OwningProcess }` |
 | 终端里中文变乱码 | Windows 控制台编码问题 | 只是显示问题，不影响功能；可先执行 `chcp 65001` |
 | 改了 `.env` 没生效 | `--reload` 只监听 `.py` | 手动重启服务 |
-| `ModuleNotFoundError: No module named 'agent'` | 不在 `aedition` 目录下运行 | `cd aedition`，或用 `--app-dir aedition`。**不要**用 `-m aedition.server`，内部是平铺 import，包形式跑不起来 |
+| `ModuleNotFoundError: No module named 'atools'` / `'nostream'` | 启动时项目根不在 `sys.path` | 在**项目根目录**跑；或用 `-m nostream.server`、`-m nostream.nostreamdb`；uvicorn 可加 `--app-dir nostream` |
+| `ModuleNotFoundError: No module named 'torch'`（出图时报） | 只装了 `requirements.txt`，没装 torch | 按[安装依赖第 4 步](#3-安装依赖)单独装 torch |
+| `错误：模型文件不存在：...` | `DEFAULT_MODEL_PATH` 指向的 SDXL 权重不在本机 | 改 `atools/visualtools.py` 里的 `DEFAULT_MODEL_PATH`，或把权重放到那个路径 |
+| 出图很慢、任务管理器里显存爆满 | 权重常驻显存 + VAE 转 fp32 解码，超出部分被挪到共享内存 | 代码已按显存自动降级（CPU 卸载 / 注意力切分）；还不够就减小 `width`、`height` 或 `steps` |
+| 看图报 ollama 连接失败 | 本地 ollama 没启动或没拉模型 | `ollama serve`，再 `ollama pull qwen3-vl:4b` |
 | `.venv/bin/python : 无法将...项识别为 cmdlet...` | **在 Windows 上用了 macOS/Linux 的路径** | 改用 `.\.venv\Scripts\python.exe`；Windows 的虚拟环境里没有 `bin` 目录 |
 
 ---
@@ -474,7 +524,7 @@ sessionStorage.setItem('sid', sid);
 ### 2. 接入标准数据库
 
 **现状**：对话历史**只存在内存**，进程一停就清空。项目早期版本用过 SQLite，后来被移除了
-（磁盘上可能还留着一个 `aedition/whale.db`，但当前代码已经不读它）。
+（磁盘上可能还留着一个 `nostream/whale.db`，但当前代码已经不读它）。
 
 **目标**：重启服务后还能接着上次聊。
 
@@ -512,10 +562,10 @@ Pydantic 对象，存之前要先 `.model_dump()`。
 **进阶方案**：改用 SQLAlchemy + PostgreSQL，把"会话 / 消息 / 工具调用"拆成三张表，
 适合多人使用或部署到服务器。
 
-### 3. 在 `filetools.py` 里添加工具
+### 3. 在 `atools/filetools.py` 里添加工具
 
-现有 6 个工具：`list_files`、`search_files`、`read_file`、`write_file`、
-`replace_in_file`、`delete_file`。
+现有 7 个工具：`list_files`、`search_files`、`read_file`、`write_file`、
+`replace_in_file`、`delete_file`、`create_folder`。
 
 **加一个新工具只要 4 步。** 以"创建目录"为例：
 
@@ -589,10 +639,15 @@ me：在项目根目录建一个 notes 文件夹
 **写 `description` 的建议**：它是模型唯一的判断依据。  
 "创建目录"太笼统，写清"父目录不存在会一起创建""已存在时不会报错"会让调用更准。
 
-**加其它类型的工具**：同样的四步。命令执行类的工具已经在 [cmdtools.py](./aedition/cmdtools.py) 里了，
+**加其它类型的工具**：同样的四步。命令执行类的工具在 [atools/cmdtools.py](./atools/cmdtools.py)，
 它示范了这类工具**必须**配齐的东西：超时、输出截断、工作目录校验、高危命令闸门。
 再往上加（比如"发 HTTP 请求""操作数据库"）可以照抄这个骨架 —— 但每加一个，
 模型能碰到的东西就多一样，**风险是叠加的**。
+
+**一次加一整类工具**：[atools/visualtools.py](./atools/visualtools.py) 是这种写法 ——
+好几个函数 + 一个 `VISUAL_TOOLS` 字典 + 一个 `VISUAL_TOOLS_SCHEMA` 列表，
+`agent.py` 那边只是多 `+ VISUAL_TOOLS_SCHEMA`、多 `| VISUAL_TOOLS` 一次合并，
+对话循环和 `_run_one()` 一行都不用改。
 
 ### 4. 复杂任务下多工具调用的妥善处理（构想阶段）
 

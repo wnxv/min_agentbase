@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 from datetime import datetime
 
-load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'.env'))
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)),'.env'))
 
 examples=OpenAI(
     api_key=os.environ.get('OPENAI_API_KEY'),

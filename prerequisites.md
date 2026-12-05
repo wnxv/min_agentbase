@@ -1,6 +1,6 @@
 # 前备知识
 
-> 读 `aedition/*.py` 之前需要知道的东西。顺序：**库 → JSON → 模型返回的对象 → function calling**。
+> 读 `atools/*.py` 和 `nostream/*.py` 之前需要知道的东西。顺序：**库 → JSON → 模型返回的对象 → function calling**。
 > 文中所有模型返回的 JSON 都是真实抓取的，不是编的。
 
 ---
@@ -46,8 +46,8 @@
 
 | 函数 | 作用 | 例子 |
 |---|---|---|
-| `os.path.abspath(__file__)` | 当前这个 `.py` 文件的**绝对路径** | `D:\...\aedition\agent.py` |
-| `os.path.dirname(p)` | 取上一级目录 | `D:\...\aedition` |
+| `os.path.abspath(__file__)` | 当前这个 `.py` 文件的**绝对路径** | `D:\...\nostream\agent.py` |
+| `os.path.dirname(p)` | 取上一级目录 | `D:\...\nostream` |
 | `os.path.join(a, b)` | 拼路径 | `D:\...\min_agentbase\.env` |
 | `os.environ.get('KEY')` | 读环境变量，**没有就返回 `None`** | `os.environ.get('AGENT_MODEL')` |
 
@@ -59,9 +59,9 @@ load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 
 从里往外读：
 
-1. `__file__` → `D:\...\aedition\agent.py`
+1. `__file__` → `D:\...\nostream\agent.py`
 2. `abspath` → 同上（转成绝对路径）
-3. `dirname` 第一次 → `D:\...\aedition`
+3. `dirname` 第一次 → `D:\...\nostream`
 4. `dirname` 第二次 → `D:\...\min_agentbase`（项目根）
 5. `join(..., '.env')` → `D:\...\min_agentbase\.env`
 

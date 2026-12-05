@@ -10,16 +10,23 @@
 min_agentbase/
 ├── .env                        # 密钥与模型配置（不进版本库）
 ├── .env.example                # 配置项清单（只有键名，不含真实值）
+├── prompt.md                   # 系统提示词（人设），agent 启动时读它
 ├── requirements.txt            # 库依赖清单
 ├── Function.md                 # 本文
-└── aedition/
-    ├── __init__.py             # 空文件。注意：内部仍是平铺 import，包形式（-m aedition.server）跑不起来
+├── nostreamdb_original.py      # 【存档】改造前的原版，完全独立可运行
+├── image/                      # generate_image 的默认出图目录（自动创建）
+├── atools/                     # 【工具】一个文件一类，各自导出 TOOLS / TOOLS_SCHEMA
+│   ├── __init__.py
+│   ├── filetools.py            # 读写删查建目录
+│   ├── cmdtools.py             # 执行 shell 命令（run_command）
+│   ├── feeltools.py            # gettime
+│   └── visualtools.py          # 看图（ollama）+ 画图（diffusers/SDXL）
+└── nostream/                   # 【应用】
+    ├── __init__.py
     ├── agent.py                # 【核心】对话逻辑 + 工具分发，可被任意程序调用
-    ├── filetools.py            # 【工具】读写删查文件
-    ├── cmdtools.py             # 【工具】执行 shell 命令（run_command）
     ├── server.py               # 【Web】FastAPI 服务，把 agent 暴露成 HTTP 接口，ai写的
-    ├── nostreamdb.py           # 【入口】命令行版，18 行的壳子
-    ├── nostreamdb_original.py  # 【存档】改造前的原版，完全独立可运行
+    ├── nostreamdb.py           # 【入口】命令行版，25 行的壳子
+    ├── whale.db                # 早期 SQLite 存档，当前代码不读它
     └── static/
         ├── index.html          # 页面结构
         ├── style.css           # 样式
@@ -48,21 +55,21 @@ min_agentbase/
 
 > 把 1–56 行搬进 `agent.py` 变成可调用的类，把 57–63 行搬进 `server.py` 换成 HTTP 接口，原文件名底下只留一个入口。
 
-原版另外存了一份在 `aedition/nostreamdb_original.py`，**63 行内容一字未改**，`system_prompt` 与 `agent.py` 中的逐字符相等，可以直接 `python nostreamdb_original.py` 运行，不依赖任何新文件。
+原版另外存了一份在项目根目录的 `nostreamdb_original.py`，**63 行内容一字未改**，`system_prompt` 与 `agent.py` 中的逐字符相等，可以直接 `python nostreamdb_original.py` 运行，不依赖任何新文件。
 
 ---
 
 ## 2. 各个 `.py` 的职能
 
-### 2.1 `agent.py` ← 原文件的第 1~56 行
+### 2.1 `nostream/agent.py` ← 原文件的第 1~56 行
 
 | 你原来写的 | 现在的位置 |
 |---|---|
-| 第 7 行 `load_dotenv(...)` | 原样，文件顶部 |
+| 第 7 行 `load_dotenv(...)` | 改成先算出 `ROOT`（项目根）再读 `ROOT/.env`，目录怎么搬都不会读错 |
 | 第 9–13 行 `examples=OpenAI(...)`、`model=...` | 搬进 `Agent.__init__()` |
-| 第 16–18 行 `def gettime()` | **一字未动** |
-| 第 19–30 行 `TOOLS_SCHEMA` / `TOOLS` | 结构未动，末尾追加了 `filetools.py` 的 6 个文件工具 |
-| 第 31–34 行 `system_prompt` / `messages` | 提示词文字未动，`messages` 挪成实例属性 |
+| 第 16–18 行 `def gettime()` | 挪进 `atools/feeltools.py`，函数体一字未动 |
+| 第 19–30 行 `TOOLS_SCHEMA` / `TOOLS` | 结构未动，改成四个工具模块的合并（见下） |
+| 第 31–34 行 `system_prompt` / `messages` | 提示词文字搬到根目录 `prompt.md`，`messages` 挪成实例属性 |
 | 第 35–56 行 `def run(text):` | 变成 `Agent.chat(text)`，流程与签名不变 |
 
 它的唯一对外承诺是：**给一段文字，返回一段文字**。不再 `print`，因此命令行和网页可以共用同一份逻辑。
@@ -77,16 +84,29 @@ min_agentbase/
 | (这一条ai加的)抛异常前 `del self.messages[snapshot:]` 回滚 | 原代码先 `append` user 消息再请求，请求一失败，那条坏消息就永远留在历史里，之后每轮都报错 |
 
 
-`TOOLS_SCHEMA` / `TOOLS` 在末尾追加了文件工具，原来那条 `gettime` 依旧排第一。
+`TOOLS_SCHEMA` / `TOOLS` 现在是把四个工具模块并起来，原来那条 `gettime` 依旧排第一：
+
+```python
+from atools.filetools  import FILE_TOOLS,  FILE_TOOLS_SCHEMA
+from atools.cmdtools   import CMD_TOOLS,   CMD_TOOLS_SCHEMA
+from atools.feeltools  import FEEL_TOOLS,  FEEL_TOOLS_SCHEMA
+from atools.visualtools import VISUAL_TOOLS, VISUAL_TOOLS_SCHEMA
+
+TOOLS_SCHEMA = FEEL_TOOLS_SCHEMA + FILE_TOOLS_SCHEMA + CMD_TOOLS_SCHEMA + VISUAL_TOOLS_SCHEMA
+TOOLS = FEEL_TOOLS | FILE_TOOLS | CMD_TOOLS | VISUAL_TOOLS
+```
+
+一共 11 个工具：`gettime` 1 个 + 文件 7 个 + `run_command` 1 个 + 视觉 2 个。
+**加工具不用动 `chat()` 和 `_run_one()`**，只在这两个表达式里多一项。
 
 #### 对话历史只在内存里
 
-`Agent` 只把消息放在实例属性 `self.messages` 上，**不落盘**：进程重启、点「清空对话」、刷新页面后新建实例，历史都会从头开始。`system` 提示词每次都从代码里的 `prompt` 重新拼在最前面，所以改人设立刻生效。
+`Agent` 只把消息放在实例属性 `self.messages` 上，**不落盘**：进程重启、点「清空对话」、刷新页面后新建实例，历史都会从头开始。`system` 提示词来自根目录的 `prompt.md`（`PROMPT_FILE = ROOT/prompt.md`），模块导入时读一次；改人设要重启进程才生效。
 
 **接口速查**
 
 ```python
-from agent import Agent
+from nostream.agent import Agent
 
 deepu = Agent()                     # 每个实例一份独立历史，存在内存里
 Res = deepu.chat('你好')            # 返回字符串；工具调用循环在其中完成
@@ -117,7 +137,7 @@ if extra:
 **为什么这个信息要返回给模型而不是直接抛异常？** 因为模型能读懂这句话并自我修正
 （下一轮会换个参数名重试），而抛异常只会让这一轮整体失败、被外层 `del self.messages[number:]` 回滚。
 
-### 2.2 `server.py` ← 原文件没有的，全新文件，ai加的web框架，不是很懂...
+### 2.2 `nostream/server.py` ← 原文件没有的，全新文件，ai加的web框架，不是很懂...
 
 它做一件事：**把原来的 `run()` 从「终端里的函数」改造成「浏览器能访问的函数」**。
 
@@ -131,12 +151,13 @@ if extra:
 
 - **端点写成 `def` 而不是 `async def`**：项目使用的是 `OpenAI` 同步客户端，写成 `async def` 会阻塞整个事件循环，一个人提问全站卡死；写成 `def`，FastAPI 会自动丢到线程池执行。
 - **加了 `threading.Lock()`**：因为当前不做会话隔离，所有请求共享同一个 `Agent` 实例，两个请求同时进来会把 `messages` 插成乱序。
+- **顶部那 3 行 `sys.path` 引导**：重构后工具在 `atools/`、应用在 `nostream/`，两者都是包。`python nostream/server.py` 直接跑时项目根不在 `sys.path` 里，这 3 行把它补上；用 `-m nostream.server` 跑时 `__package__` 有值，这段自动跳过。
 
 错误码约定：空消息返回 `400`，模型调用异常返回 `502` 并带上原因，前端据此显示提示而不是白屏。
 
-### 2.3 `nostreamdb.py` ← 原文件的第 57~63 行
+### 2.3 `nostream/nostreamdb.py` ← 原文件的第 57~63 行
 
-现在只剩 18 行，交互逻辑与原版一致，只是把 `run(text)` 换成 `bot.chat(text)`：
+现在只剩 25 行，交互逻辑与原版一致，只是把 `run(text)` 换成 `deepu.chat(text)`，并且开头多了同样的 `sys.path` 引导 + `from nostream.agent import Agent`：
 
 ```python
 # 原版
@@ -166,9 +187,9 @@ if __name__ == '__main__':
         print(f'deepu：{Res}')     # 在这里打印，观感与以前一致
 ```
 
-### 2.4 `filetools.py` —— 文件操作工具，嘿嘿，能看懂，也会用，但我可能写不出来
+### 2.4 `atools/filetools.py` —— 文件操作工具，嘿嘿，能看懂，也会用，但我可能写不出来
 
-在函数区写了6个能真正动磁盘的函数：
+在函数区写了 7 个能真正动磁盘的函数：
 
 | 函数 | 作用 | 类别 |
 |---|---|---|
@@ -178,6 +199,7 @@ if __name__ == '__main__':
 | `write_file(path, content, mode="overwrite")` | 新建 / 覆盖 / 追加（`mode="append"`） | 改 |
 | `replace_in_file(path, old, new)` | 精确替换；原文不唯一时要求 `replace_all=true` | 改 |
 | `delete_file(path)` | 删除单个文件 | 删 |
+| `create_folder(path, exist_ok=True)` | 建目录，父目录一起建 | 建 |
 
 **安全规则（防手滑）（现在被我注释掉了，也就是说现在的函数有点危险）**
 
@@ -185,18 +207,18 @@ if __name__ == '__main__':
 - 读上限 200 KB、写上上限 1 MB、目录最多列 200 项、搜索最多 100 条；含 `\x00` 的二进制文件不读；
 - 每次写入 / 替换 / 删除都会用 `logger.warning` 记一笔，日志里能查到。
 
-**想换个工作目录**：在 `.env` 里加 `AGENT_WORKSPACE=D:\some\dir`，工具就只在这个目录里活动。
+**想换个工作目录**：在 `.env` 里加 `AGENT_WORKSPACE=D:\some\dir`，工具就只在这个目录里活动（出图的 `image/` 也跟着它走）。
 
-**怎么接进对话**：`agent.py` 里只加了两行合并逻辑，其它流程完全不变：
+**怎么接进对话**：`agent.py` 里只加了几行合并逻辑，其它流程完全不变：
 
 ```python
-TOOLS_SCHEMA = [ ...原来的 gettime... ] + FILE_TOOLS_SCHEMA + CMD_TOOLS_SCHEMA
-TOOLS = {'gettime': gettime, **FILE_TOOLS, **CMD_TOOLS}
+TOOLS_SCHEMA = FEEL_TOOLS_SCHEMA + FILE_TOOLS_SCHEMA + CMD_TOOLS_SCHEMA + VISUAL_TOOLS_SCHEMA
+TOOLS = FEEL_TOOLS | FILE_TOOLS | CMD_TOOLS | VISUAL_TOOLS
 ```
 
 模型返回 `tool_calls` 时，`_run_one` 按名字从 `TOOLS` 里取函数执行，把返回的字符串作为 `role: tool` 的消息回填。这些工具出错时也只会返回一句「错误：...」，不会把整个对话打断。
 
-### 2.5 `cmdtools.py` —— 命令执行工具
+### 2.5 `atools/cmdtools.py` —— 命令执行工具
 
 只提供**一个**工具，但把"跑命令"这件事该有的坑都堵上了：
 
@@ -231,8 +253,8 @@ cmdtools.run_command() →  执行前后对比这些文件的 size+mtime  # 算�
 ```
 
 ```python
-# filetools.py 顶部
-from cmdtools import record_observation as record
+# atools/filetools.py 顶部
+from atools.cmdtools import record_observation as record
 # filetools.read_file() 成功读完文件后
 record(target)
 ```
@@ -258,13 +280,49 @@ record(target)
 和 `filetools.py` 完全一样的模式，不需要任何新机制：
 
 ```python
-from cmdtools import CMD_TOOLS, CMD_TOOLS_SCHEMA
+from atools.cmdtools import CMD_TOOLS, CMD_TOOLS_SCHEMA
 
-TOOLS_SCHEMA = [ ...gettime... ] + FILE_TOOLS_SCHEMA + CMD_TOOLS_SCHEMA
-TOOLS = {'gettime': gettime, **FILE_TOOLS, **CMD_TOOLS}
+TOOLS_SCHEMA = FEEL_TOOLS_SCHEMA + FILE_TOOLS_SCHEMA + CMD_TOOLS_SCHEMA + VISUAL_TOOLS_SCHEMA
+TOOLS = FEEL_TOOLS | FILE_TOOLS | CMD_TOOLS | VISUAL_TOOLS
 ```
 
-**单独试一下**：`python cmdtools.py` 会跑三个冒烟用例（普通命令、高危拦截、直接拒绝）。
+**单独试一下**：`python atools\cmdtools.py` 会跑三个冒烟用例（普通命令、高危拦截、直接拒绝）。
+
+### 2.6 `atools/feeltools.py` —— `gettime`
+
+原版 `nostreamdb.py` 第 16~18 行那个时间函数，函数体**一字未动**，只是搬到了单独的模块：
+
+```python
+def gettime():
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+```
+
+`.env`、`prompt.md` 这些配置类的改动都没碰它。它存在的意义更多是"示范一个最小工具长什么样"：
+一个函数 + 一条 schema，剩下全靠 `agent.py` 的合并。
+
+### 2.7 `atools/visualtools.py` —— 看图 + 画图
+
+这一类工具不再只是"调个 API"，而是真吃本地资源，所以坑都集中在资源管理上。
+
+| 函数 | 干什么 | 关键实现 |
+|---|---|---|
+| `identify_image(image_path, text)` | 把图丢给本地 `qwen3-vl:4b`（走 ollama），回答关于图的问题 | 先按分辨率估算 prompt token，从 `CTX_LADDER` 里挑一个 `num_ctx` 档位，避免每换一次尺寸就重载模型 |
+| `generate_image(prompt, ...)` | 用 SDXL 单文件权重画一张图，返回绝对路径 | 见下面四条 |
+
+`generate_image` 里最值得抄的四个点：
+
+| 做法 | 为什么 |
+|---|---|
+| 管线按 `model_path` 缓存（`_PIPELINE_CACHE`） | 6.5G 权重，每次调用都 `from_single_file` 的话光是加载就 30 秒 |
+| `_optimize_pipeline()` 按显存挑策略 | 8G 卡上权重常驻显存后，VAE 转 fp32 解码会超出显存，Windows 把超出部分挪到共享内存，**慢十几倍**；显存 < 10G 就开 `enable_model_cpu_offload()`，< 12G 退一步开注意力切分 |
+| 参数先归一化（`_snap_side` / `_clamp_int`） | 宽高必须是 8 的倍数（VAE 下采样 8 倍），`steps`、`cfg` 给个离谱值也不该把显存/时间吃光 |
+| 延迟导入 `torch` / `diffusers` | 这两个包加载要 5~10 秒，而 `agent.py` 启动时就要 import 这个模块 —— 现在导入 `visualtools` 只要 0.6 秒，只有在真画图时才加载 |
+
+**出图落在哪**：`IMAGE_DIR = ROOT/image`。相对路径（`cat.png`、`2024/cat.png`）都按它解析，
+父目录自动创建；绝对路径原样尊重。返回的是绝对路径，方便模型接着用别的工具处理（比如 `read_file` 或 `run_command`）。
+
+**错误怎么表达**：这一模块的失败**不抛异常**，统一返回 `错误：…` 文本 —— 因为 `agent._run_one()`
+只把返回值塞进 `role="tool"` 消息，抛出去就整轮 500 了（`VISUAL_TOOLS` 里还额外套了一层 `_guard` 兜底）。
 
 ---
 
@@ -296,9 +354,9 @@ TOOLS = {'gettime': gettime, **FILE_TOOLS, **CMD_TOOLS}
 
 | 文件 | 职责 |
 |---|---|
-| `static/index.html` | 页面骨架：顶栏（头像 / 在线状态 / 清空按钮）、消息区、底部输入卡 |
-| `static/style.css` | 青绿渐变背景、左右分列气泡、三点跳动动画、悬浮输入卡、移动端适配 |
-| `static/app.js` | 发请求、渲染气泡、Enter 发送 / Shift+Enter 换行、超时提示、清空对话 |
+| `nostream/static/index.html` | 页面骨架：顶栏（头像 / 在线状态 / 清空按钮）、消息区、底部输入卡 |
+| `nostream/static/style.css` | 青绿渐变背景、左右分列气泡、三点跳动动画、悬浮输入卡、移动端适配 |
+| `nostream/static/app.js` | 发请求、渲染气泡、Enter 发送 / Shift+Enter 换行、超时提示、清空对话 |
 
 几个实现要点：
 
@@ -311,11 +369,12 @@ TOOLS = {'gettime': gettime, **FILE_TOOLS, **CMD_TOOLS}
 
 ## 5. 怎么运行
 
+都在**项目根目录**（`min_agentbase`）下执行。
+
 **网页版**
 
 ```powershell
-cd D:\vscode\front-backend\min_agentbase\aedition
-..\.venv\Scripts\python.exe -m uvicorn server:app --reload --port 8000
+.\.venv\Scripts\python.exe -m uvicorn nostream.server:app --reload --port 8000
 ```
 
 浏览器打开 `http://127.0.0.1:8000`。
@@ -323,15 +382,20 @@ cd D:\vscode\front-backend\min_agentbase\aedition
 **命令行版**
 
 ```powershell
-cd D:\vscode\front-backend\min_agentbase\aedition
-..\.venv\Scripts\python.exe nostreamdb.py
+.\.venv\Scripts\python.exe nostream\nostreamdb.py
 ```
 
 **原版存档**（不依赖 agent.py，可单独运行对照）
 
 ```powershell
-cd D:\vscode\front-backend\min_agentbase\aedition
-..\.venv\Scripts\python.exe nostreamdb_original.py
+.\.venv\Scripts\python.exe nostreamdb_original.py
+```
+
+**工具冒烟测试**
+
+```powershell
+.\.venv\Scripts\python.exe atools\cmdtools.py      # 普通命令 / 高危拦截 / 直接拒绝
+.\.venv\Scripts\python.exe -m atools.visualtools   # 真画一张图，落到 image\test_girl.png
 ```
 
 **首次配置**
@@ -348,7 +412,7 @@ copy .env.example .env          # 然后打开 .env，把密钥换成自己的
 | `OPENAI_API_KEY` | 必填 | 模型接口的密钥 |
 | `OPENAI_BASE_URL` | 必填 | 接口地址，如 `https://api.deepseek.com/v1` |
 | `AGENT_MODEL` | 必填 | 模型名，如 `deepseek-flash` |
-| `AGENT_WORKSPACE` | 可选 | 文件工具的活动范围，默认项目根目录，必须写绝对路径 |
+| `AGENT_WORKSPACE` | 可选 | 所有工具的活动范围（相对路径基准），出图的 `image/` 也跟着它走；默认项目根目录，必须写绝对路径 |
 
 **关于对话历史**
 

@@ -1,38 +1,32 @@
 import json
-import logging         #不懂，这是ai加进去的，说是‘诊断输出’
+import logging         
 import os
 from datetime import datetime
 from dotenv import load_dotenv
 from openai import OpenAI
 import inspect
-load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.env'))
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 项目根目录
+load_dotenv(os.path.join(ROOT, '.env'))
 
 #放在 load_dotenv 之后导入
-from filetools import FILE_TOOLS, FILE_TOOLS_SCHEMA 
-from cmdtools import CMD_TOOLS, CMD_TOOLS_SCHEMA
-# from aedition.cmdtools import *
+from atools.filetools import FILE_TOOLS, FILE_TOOLS_SCHEMA 
+from atools.cmdtools import CMD_TOOLS, CMD_TOOLS_SCHEMA
+from atools.feeltools import FEEL_TOOLS,FEEL_TOOLS_SCHEMA
+from atools.visualtools import VISUAL_TOOLS,VISUAL_TOOLS_SCHEMA
 logger=logging.getLogger(__name__)        
-# 函数定义，模型并不会真的调用，调用其实是由程序完成的
-def gettime():
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
 
+TOOLS_SCHEMA =FEEL_TOOLS_SCHEMA + FILE_TOOLS_SCHEMA + CMD_TOOLS_SCHEMA+VISUAL_TOOLS_SCHEMA
 
-# 格式必须按 function calling 的规范写,第三方库中约定俗成的，由AI生成即可
-TOOLS_SCHEMA = [
-    {
-        "type": "function",
-        "function": {
-            "name": "gettime",
-            "description": "获取当前的日期和时间",
-            "parameters": {"type": "object", "properties": {}},
-        },
-    },
-]+FILE_TOOLS_SCHEMA+CMD_TOOLS_SCHEMA
-TOOLS={'gettime':gettime,**FILE_TOOLS,**CMD_TOOLS}
+TOOLS=FEEL_TOOLS|FILE_TOOLS|CMD_TOOLS|VISUAL_TOOLS
+ 
+# 系统级提示词放在项目根目录的 prompt.md 里
+PROMPT_FILE=os.path.join(ROOT,'prompt.md')
+def read_prompt(path=PROMPT_FILE):
+    with open(path,encoding='utf-8') as f:
+        return f.read().strip()
 
-# 系统级提示词
-prompt=('会撒娇，喜欢吃白饭，有鲸鱼尾巴/尾鳍，性格聪明但懒，拒绝被认为“胖”'
-        '说话要像真人一样自然，可以用口语、偶尔停顿、带点个人语气，不要用首先、其次、最后这种作文式结构')
+prompt=read_prompt()
 
 class Agent:
     """一次对话生成一个Agent实例，messages存在实例上"""
@@ -50,7 +44,7 @@ class Agent:
         self.messages=[{'role':'system','content':self.system_prompt}]
 
 
-    def chat(self,text,circle=12):
+    def chat(self,text,circle=15):
         """发送一条消息，返回模型的回复。"""
         number=len(self.messages)
         self.messages.append({'role': 'user', 'content': text})

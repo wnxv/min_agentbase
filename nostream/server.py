@@ -1,10 +1,17 @@
 import logging
 import os
+import sys
 import threading
+
+# 直接 python nostream/server.py 时把项目根加进 sys.path，让 atools/nostream 能按包导入
+if not __package__:
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from agent import Agent
+
+from nostream.agent import Agent
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
